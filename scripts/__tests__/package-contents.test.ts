@@ -59,12 +59,25 @@ describe('packaged dependency contents', () => {
     for (const modules of ['node_modules', 'node_modules/consumer/node_modules']) {
       for (const targetPlatform of ['darwin', 'linux', 'win32']) {
         for (const targetArch of ['arm64', 'x64']) {
-          const file = `${modules}/selection-hook/prebuilds/${targetPlatform}-${targetArch}/selection.node`
+          const matchesTarget = targetPlatform === platform && targetArch === arch
           // selection-hook has no glibc-2.31-compatible build, so Linux packages omit it
           // entirely; every other target keeps only its own prebuild.
-          expect(includesFile(file, patterns), file).toBe(
-            targetPlatform === platform && targetArch === arch && platform !== 'linux'
-          )
+          const selectionHookFile = `${modules}/selection-hook/prebuilds/${targetPlatform}-${targetArch}/selection.node`
+          expect(includesFile(selectionHookFile, patterns), selectionHookFile).toBe(matchesTarget && platform !== 'linux')
+          for (const file of [
+            `${modules}/node-pty/prebuilds/${targetPlatform}-${targetArch}/pty.node`,
+            `${modules}/@earendil-works/pi-tui/native/${targetPlatform}/prebuilds/${targetPlatform}-${targetArch}/pi_tui.node`
+          ]) {
+            expect(includesFile(file, patterns), file).toBe(matchesTarget)
+          }
+          if (!(targetPlatform === 'win32' && targetArch === 'arm64')) {
+            const cursorFile = `${modules}/@cursor/sdk-${targetPlatform}-${targetArch}/bin/rg`
+            const expectedCursor =
+              platform === 'win32' && arch === 'arm64'
+                ? targetPlatform === 'win32' && targetArch === 'x64'
+                : matchesTarget
+            expect(includesFile(cursorFile, patterns), cursorFile).toBe(expectedCursor)
+          }
         }
       }
     }
