@@ -26,11 +26,11 @@ afterEach(() => {
 })
 
 describe('external-app Linux glibc baseline', () => {
-  it('builds in an Ubuntu 20.04 image with the focal GdkPixbuf headers package', () => {
+  it('builds in an AlmaLinux 8 image with gcc-toolset-11, below the Kylin glibc floor', () => {
     const dockerfile = fs.readFileSync(path.join(projectRoot, 'native/external-app/linux/Dockerfile'), 'utf8')
     expect(LINUX_GLIBC_BASELINE).toBe('2.31')
-    expect(dockerfile).toMatch(/^FROM ubuntu:20\.04\b/m)
-    expect(dockerfile).toContain('libgdk-pixbuf2.0-dev')
+    expect(dockerfile).toMatch(/^FROM almalinux:8-minimal\b/m)
+    expect(dockerfile).toContain('gcc-toolset-11')
   })
 
   it('rejects an addon linked against a newer glibc', () => {
@@ -38,6 +38,7 @@ describe('external-app Linux glibc baseline', () => {
   })
 
   it('accepts an addon within the baseline', () => {
+    expect(() => assertLinuxGlibcBaseline(addonWith(['GLIBC_2.2.5', 'GLIBC_2.28']))).not.toThrow()
     expect(() => assertLinuxGlibcBaseline(addonWith(['GLIBC_2.2.5', 'GLIBC_2.31']))).not.toThrow()
   })
 })

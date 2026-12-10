@@ -21,8 +21,8 @@ function assertLinuxGlibcBaseline(addonPath) {
   if (requirements.glibc && compareVersions(requirements.glibc, LINUX_GLIBC_BASELINE) > 0) {
     throw new Error(
       `external-app.node requires GLIBC_${requirements.glibc}, above the ${LINUX_GLIBC_BASELINE} ` +
-        `baseline required by Kylin Desktop V10 SP1. Build it in a glibc-${LINUX_GLIBC_BASELINE} ` +
-        'image (see native/external-app/linux/Dockerfile).'
+        `baseline required by Kylin Desktop V10 SP1. Build against glibc ${LINUX_GLIBC_BASELINE} ` +
+        'or older (see native/external-app/linux/Dockerfile).'
     )
   }
 }

@@ -1,15 +1,10 @@
-# Kylin Desktop V10 SP1 is Ubuntu 20.04 based (glibc 2.31). Building here keeps the
-# addon's GLIBC_* requirements at or below that floor; Ubuntu 22.04+ emits GLIBC_2.34
-# and the release deb fails the compatibility check. Focal names the headers package
-# libgdk-pixbuf2.0-dev (jammy renamed it to libgdk-pixbuf-2.0-dev).
-FROM ubuntu:20.04
-
-# tzdata is a transitive dependency. Its postinst opens an interactive debconf prompt
-# for the geographic area; `docker build` has no TTY, so debconf falls back to Readline
-# and blocks forever waiting for stdin. `-y` alone does not suppress that prompt.
-ENV DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
-RUN apt-get update && apt-get install -y --no-install-recommends g++ pkg-config libglib2.0-dev libgdk-pixbuf2.0-dev && rm -rf /var/lib/apt/lists/*
+# Build on AlmaLinux 8 with gcc-toolset-11 to match the glibc 2.28 baseline in
+# scripts/linux-native/compat.js while avoiding GCC 8's libstdc++fs ABI crash.
+# 2.28 is below the Kylin Desktop V10 SP1 floor (2.31), so the release deb stays compatible.
+FROM almalinux:8-minimal
+SHELL ["/bin/bash", "-lc"]
+RUN microdnf install -y gcc-toolset-11-gcc-c++ gcc-toolset-11-libstdc++-devel pkgconf-pkg-config glib2-devel gdk-pixbuf2-devel && microdnf clean all
 COPY include /include
 COPY source /src
-RUN g++ -std=c++17 -O2 -shared -fPIC -pthread -DNAPI_VERSION=8 -DNAPI_CPP_EXCEPTIONS -I/include/node-api-headers -I/include/node-addon-api /src/addon.cpp /src/linux/externalApp.cpp /src/linux/icons.cpp -o /external-app.node $(pkg-config --cflags --libs gio-unix-2.0 gdk-pixbuf-2.0) -ldl
+RUN source /opt/rh/gcc-toolset-11/enable && g++ -std=c++17 -O2 -shared -fPIC -pthread -DNAPI_VERSION=8 -DNAPI_CPP_EXCEPTIONS -I/include/node-api-headers -I/include/node-addon-api /src/addon.cpp /src/linux/externalApp.cpp /src/linux/icons.cpp -o /external-app.node $(pkg-config --cflags --libs gio-unix-2.0 gdk-pixbuf-2.0) -ldl
 CMD ["cp", "/external-app.node", "/out/external-app.node"]
