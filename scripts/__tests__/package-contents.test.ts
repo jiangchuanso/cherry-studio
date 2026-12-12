@@ -63,7 +63,9 @@ describe('packaged dependency contents', () => {
           // selection-hook has no glibc-2.31-compatible build, so Linux packages omit it
           // entirely; every other target keeps only its own prebuild.
           const selectionHookFile = `${modules}/selection-hook/prebuilds/${targetPlatform}-${targetArch}/selection.node`
-          expect(includesFile(selectionHookFile, patterns), selectionHookFile).toBe(matchesTarget && platform !== 'linux')
+          expect(includesFile(selectionHookFile, patterns), selectionHookFile).toBe(
+            matchesTarget && platform !== 'linux'
+          )
           for (const file of [
             `${modules}/node-pty/prebuilds/${targetPlatform}-${targetArch}/pty.node`,
             `${modules}/@earendil-works/pi-tui/native/${targetPlatform}/prebuilds/${targetPlatform}-${targetArch}/pi_tui.node`
