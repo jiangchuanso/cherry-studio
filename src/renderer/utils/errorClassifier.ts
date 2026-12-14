@@ -1,7 +1,7 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
-import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
+import { CHERRYAI_PROVIDER_ID, isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
   classifyErrorCategory,
@@ -263,6 +263,15 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   })
 
   if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
+
+  // A message-only Cherry AI refusal carries no i18nKey/providerId for the authentication
+  // check above, but it is still a stream-stage refusal, not a generic unknown failure.
+  if (
+    providerId === CHERRYAI_PROVIDER_ID &&
+    /^Sign in to Cherry AI to use this model\b/i.test((error.message ?? '').trim())
+  ) {
+    return classify('stream')
+  }
 
   if (
     getErrorHttpStatus(error) === undefined &&

@@ -640,6 +640,9 @@ describe('Agent create and configure tools', () => {
 
     it('rejects a reviewed update if skill bindings change independently before it writes', async () => {
       seedAgent('target')
+      // Make the binding change observable on both upstream (user skills default off) and this
+      // fork (every skill defaults on): pin it off before the review, then flip it on below.
+      agentGlobalSkillService.upsertJoin('target', USER_SKILL, false)
       const approvalId = pendingApproval('mcp__assistant__update_agent', {
         agentId: 'target',
         description: 'Approved text'
