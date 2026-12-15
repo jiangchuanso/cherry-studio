@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { appendFile, cp, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -30,7 +32,7 @@ const launch = (script: string): Extract<TerminalLaunch, { kind: 'pipe' }> => ({
 })
 const logger = { debug() {}, info() {}, warn() {}, error() {} }
 
-function createHost(outputDelayMs = 0) {
+function createHost(outputDelayMs = 0, ghosttyDirectory = path.join(root, 'resources/terminal/ghostty')) {
   const host = new TerminalHost(
     {
       host: {
@@ -38,7 +40,7 @@ function createHost(outputDelayMs = 0) {
         generation: terminalGeneration.parse(randomUUID())
       },
       helperFile: path.join(root, 'resources/binaries', `${process.platform}-${process.arch}`, 'terminal-scope'),
-      ghosttyDirectory: path.join(root, 'resources/terminal/ghostty')
+      ghosttyDirectory
     },
     logger
   )
@@ -78,6 +80,95 @@ function createHost(outputDelayMs = 0) {
 
 describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { tags: ['native/macos'] }, () => {
   beforeAll(() => execFileSync('node', ['native/terminal-scope/build.cjs'], { cwd: root }))
+
+  it.each(['ghostty-vt.wasm', 'ghostty-write-pty.wasm'])(
+    'rejects a same-revision %s with different bytes before PTY launch',
+    async (file) => {
+      const directory = await mkdtemp(path.join(tmpdir(), 'ghostty-assets-'))
+      const item = createHost(0, directory)
+      try {
+        await cp(path.join(root, 'resources/terminal/ghostty'), directory, { recursive: true })
+        // An empty custom section preserves the WASM exports and embedded revision.
+        await appendFile(path.join(directory, file), Uint8Array.of(0, 1, 0))
+        await item.run({ kind: 'bind', context })
+        const receipt = await item.run({
+          kind: 'start',
+          id: terminalResourceId.parse(randomUUID()),
+          context,
+          retention: { kind: 'session' },
+          launch: {
+            kind: 'pty',
+            shell: 'bash',
+            file: '/bin/bash',
+            args: ['--noprofile', '--norc', '-c', 'exit 0'],
+            cwd: root,
+            env: { PATH: '/usr/bin:/bin' },
+            cols: 80,
+            rows: 24
+          }
+        })
+        expect(receipt).toMatchObject({
+          kind: 'resource',
+          resource: { process: { kind: 'lost', message: `${file} hash mismatch` } }
+        })
+      } finally {
+        await item.dispose()
+        await rm(directory, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it('preserves legacy mouse coordinates through PTY writes and wheel repetition', async () => {
+    const item = createHost()
+    const id = terminalResourceId.parse(randomUUID())
+    try {
+      await item.run({ kind: 'bind', context })
+      await item.run({
+        kind: 'start',
+        id,
+        context,
+        retention: { kind: 'session' },
+        launch: {
+          kind: 'pty',
+          shell: 'bash',
+          file: '/bin/bash',
+          args: [
+            '--noprofile',
+            '--norc',
+            '-c',
+            "stty raw -echo; printf '\\033[?1000hREADY'; dd bs=1 count=18 2>/dev/null | od -An -tx1 | tr -d '[:space:]'"
+          ],
+          cwd: root,
+          env: { PATH: '/usr/bin:/bin' },
+          cols: 128,
+          rows: 24
+        }
+      })
+      const output = () => Buffer.from(item.host.read(item.host.init.host, id, 0, 1024).data).toString()
+      await expect.poll(output).toContain('READY')
+      await item.run({ kind: 'control', id, actor: { kind: 'user' }, controlRevision: 0, target: { kind: 'user' } })
+      const control = { id, actor: { kind: 'user' }, controlRevision: 1, geometryEpoch: 0 } as const
+      const event = {
+        mods: 0,
+        x: 761,
+        y: 17,
+        screenWidth: 1024,
+        screenHeight: 384,
+        cellWidth: 8,
+        cellHeight: 16,
+        paddingLeft: 0,
+        paddingRight: 0,
+        paddingTop: 0,
+        paddingBottom: 0,
+        anyButtonPressed: false
+      }
+      await item.run({ ...control, kind: 'mouse', event: { ...event, action: 'press', button: 1 } })
+      await item.run({ ...control, kind: 'wheel', rows: -2, event: { ...event, x: 769, action: 'press', button: 4 } })
+      await expect.poll(output).toContain('1b5b4d2080221b5b4d6081221b5b4d608122')
+    } finally {
+      await item.dispose()
+    }
+  })
 
   it('answers a burst of terminal queries without closing the PTY', async () => {
     const item = createHost()
