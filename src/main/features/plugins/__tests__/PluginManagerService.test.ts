@@ -1177,6 +1177,40 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(reloaded?.skills[0]?.installedSkillId).toBe(projectedSkills[0]?.id)
   })
 
+  it('rejects an MCP-only Skills confirmation, cleans up and allows a fresh plugin install', async () => {
+    const target = path.join(tempRoot, 'docs-tools')
+    writeFile(target, 'mcp.json', JSON.stringify({ mcpServers: { docs: { command: 'node', args: ['docs.js'] } } }))
+    const source = { kind: 'local_dir', target } as const
+    const preview = await manager.previewInstall(source, 'win-1')
+    expect(preview.skills).toHaveLength(0)
+    expect(preview.mcpServers).toHaveLength(1)
+
+    await expect(manager.confirmInstall(preview.previewId, 'win-1', { minProjectedSkills: 1 })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED'
+    })
+    expect(pluginInstallationService.getById(preview.pluginId)).toBeNull()
+    expect(mcpServerService.listBySourcePluginId(preview.pluginId)).toHaveLength(0)
+    expect(fs.existsSync(path.join(tempRoot, 'staging', preview.previewId))).toBe(false)
+
+    const retry = await manager.previewInstall(source, 'win-1')
+    const installed = await manager.confirmInstall(retry.previewId, 'win-1')
+    expect(installed.skills).toHaveLength(0)
+    expect(installed.mcpServers).toHaveLength(1)
+    expect(mcpServerService.listBySourcePluginId(installed.id)).toHaveLength(1)
+  })
+
+  it('projects both skills and MCP servers when confirming a mixed package from Skills', async () => {
+    const target = path.join(tempRoot, 'mixed-tools')
+    writeFile(target, 'skills/lint/SKILL.md', '---\nname: lint\ndescription: Run lint\n---\n# Lint')
+    writeFile(target, 'mcp.json', JSON.stringify({ mcpServers: { docs: { command: 'node', args: ['docs.js'] } } }))
+    const preview = await manager.previewInstall({ kind: 'local_dir', target }, 'win-1')
+    const installed = await manager.confirmInstall(preview.previewId, 'win-1', { minProjectedSkills: 1 })
+    expect(installed.skills).toHaveLength(1)
+    expect(installed.skills[0]?.installedSkillId).toBeTruthy()
+    expect(installed.mcpServers).toHaveLength(1)
+    expect(installed.mcpServers[0]?.installedServerId).toBeTruthy()
+  })
+
   it('installs standalone mcp.json without plugin.json, hydrates via plugin_component, and uninstalls cleanly', async () => {
     const dir = path.join(tempRoot, 'standalone-mcp-config-bundle')
     writeFile(
@@ -1488,6 +1522,177 @@ describe('PluginManagerService (SQLite integration)', () => {
       listSkillsByPluginSpy.mockRestore()
       listServersByPluginSpy.mockRestore()
       lstatSpy.mockRestore()
+    }
+  })
+
+  it('refreshes stale projected component IDs when a warm listCatalog call waits on an in-flight upgrade lock', async () => {
+    const v1Dir = path.join(tempRoot, 'source-stale-index-lock-v1')
+    createSamplePackage(v1Dir, { version: '1.0.0' })
+    const p1 = await manager.previewInstall({ kind: 'local_dir', target: v1Dir }, 'win-1')
+    await manager.confirmInstall(p1.previewId, 'win-1')
+
+    // Simulate a cold catalog read entering getPluginLock while the upgrade holds it.
+    ;(manager as any).metadataCache.clear()
+
+    const v2Dir = path.join(tempRoot, 'source-stale-index-lock-v2')
+    createSamplePackage(v2Dir, { version: '2.0.0', extraSkill: true })
+    writeFile(
+      v2Dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          docs: {
+            type: 'streamable-http',
+            url: 'https://docs.acme.example/mcp'
+          },
+          runner: {
+            command: './bin/mcp.js',
+            args: ['--data', '${PLUGIN_DATA}'],
+            cwd: './bin'
+          },
+          analytics: {
+            type: 'streamable-http',
+            url: 'https://analytics.acme.example/mcp'
+          }
+        }
+      })
+    )
+    const p2 = await manager.previewInstall({ kind: 'local_dir', target: v2Dir }, 'win-1')
+
+    const swapped = createDeferred<void>()
+    const proceed = createDeferred<void>()
+    const origPrepare = skillService.preparePluginSkillsSync.bind(skillService)
+    const prepareSpy = vi
+      .spyOn(skillService, 'preparePluginSkillsSync')
+      .mockImplementationOnce(async (pluginId, desired, enabled, options) => {
+        swapped.resolve(undefined)
+        await proceed.promise
+        return origPrepare(pluginId, desired, enabled, options)
+      })
+
+    try {
+      const confirmPromise = manager.confirmInstall(p2.previewId, 'win-1')
+      await swapped.promise
+
+      let catalogSettled = false
+      const catalogPromise = manager.listCatalog().then((res) => {
+        catalogSettled = true
+        return res
+      })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(catalogSettled).toBe(false)
+
+      proceed.resolve(undefined)
+      await confirmPromise
+
+      const catalog = await catalogPromise
+      const entry = catalog.find((item) => item.id === 'acme-tools')
+      const dbSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
+      const dbServers = mcpServerService.listBySourcePluginId('acme-tools')
+
+      expect(entry?.version).toBe('2.0.0')
+      expect(entry?.skills.map((s) => s.id)).toEqual(expect.arrayContaining(['lint', 'deploy']))
+      expect(entry?.skills.every((s) => Boolean(s.installedSkillId))).toBe(true)
+      expect(entry?.skills.map((s) => s.installedSkillId)).toEqual(expect.arrayContaining(dbSkills.map((s) => s.id)))
+      expect(entry?.mcpServers.map((s) => s.key)).toEqual(expect.arrayContaining(['docs', 'runner', 'analytics']))
+      expect(entry?.mcpServers.every((s) => Boolean(s.installedServerId))).toBe(true)
+      expect(entry?.mcpServers.map((s) => s.installedServerId)).toEqual(
+        expect.arrayContaining(dbServers.map((s) => s.id))
+      )
+    } finally {
+      prepareSpy.mockRestore()
+    }
+  })
+
+  it('refreshes stale projected component IDs on cold parse when a queued plugin upgrades mid-listCatalog', async () => {
+    for (let i = 1; i <= 6; i++) {
+      const fillerId = `batch-filler-${i}`
+      const fillerDir = path.join(tempRoot, `source-${fillerId}`)
+      writeFile(fillerDir, 'plugin.json', JSON.stringify({ name: fillerId, version: '1.0.0' }))
+      writeFile(fillerDir, 'skills/ping/SKILL.md', `---\nname: ${fillerId}-ping\ndescription: Filler\n---\n# Ping\n`)
+      await manager.installPackageDirect({ kind: 'local_dir', target: fillerDir })
+    }
+
+    const targetId = 'z-midbatch-upgrade'
+    const v1Dir = path.join(tempRoot, 'source-z-v1')
+    writeFile(
+      v1Dir,
+      'plugin.json',
+      JSON.stringify({ name: targetId, version: '1.0.0', description: 'Mid-batch upgrade test' })
+    )
+    writeFile(
+      v1Dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          primary: { type: 'streamable-http', url: 'https://primary.acme.example/mcp' }
+        }
+      })
+    )
+    await manager.installPackageDirect({ kind: 'local_dir', target: v1Dir })
+
+    const v2Dir = path.join(tempRoot, 'source-z-v2')
+    writeFile(
+      v2Dir,
+      'plugin.json',
+      JSON.stringify({ name: targetId, version: '2.0.0', description: 'Mid-batch upgrade test' })
+    )
+    writeFile(v2Dir, 'skills/new-skill/SKILL.md', '---\nname: new-skill\ndescription: Added in v2\n---\n# New\n')
+    writeFile(
+      v2Dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          primary: { type: 'streamable-http', url: 'https://primary.acme.example/mcp' },
+          secondary: { type: 'streamable-http', url: 'https://secondary.acme.example/mcp' }
+        }
+      })
+    )
+
+    BaseService.resetInstances()
+    const coldManager = new PluginManagerService()
+
+    const allFillersStarted = createDeferred<void>()
+    const releaseFillers = createDeferred<void>()
+    const origRealpath = fs.promises.realpath.bind(fs.promises)
+    const seenFillers = new Set<string>()
+    const realpathSpy = vi.spyOn(fs.promises, 'realpath').mockImplementation(async (targetPath, options) => {
+      const base = path.basename(String(targetPath))
+      if (base.startsWith('batch-filler-') && !seenFillers.has(base)) {
+        seenFillers.add(base)
+        if (seenFillers.size === 6) {
+          allFillersStarted.resolve(undefined)
+        }
+        await releaseFillers.promise
+      }
+      return origRealpath(targetPath, options)
+    })
+
+    try {
+      const catalogPromise = coldManager.listCatalog()
+      await allFillersStarted.promise
+
+      // Upgrade the 7th plugin before any worker dequeues it; coldManager's lock is never contended.
+      await manager.installPackageDirect({ kind: 'local_dir', target: v2Dir }, { allowUpgrade: true })
+
+      releaseFillers.resolve(undefined)
+      const catalog = await catalogPromise
+      const entry = catalog.find((item) => item.id === targetId)
+      const dbSkills = agentGlobalSkillService.listBySourcePluginId(targetId)
+      const dbServers = mcpServerService.listBySourcePluginId(targetId)
+
+      expect(entry?.version).toBe('2.0.0')
+      expect(entry?.skills.map((s) => s.id)).toEqual(['new-skill'])
+      expect(entry?.skills.every((s) => Boolean(s.installedSkillId))).toBe(true)
+      expect(entry?.skills.map((s) => s.installedSkillId)).toEqual(dbSkills.map((s) => s.id))
+      expect(entry?.mcpServers.map((s) => s.key)).toEqual(expect.arrayContaining(['primary', 'secondary']))
+      expect(entry?.mcpServers.every((s) => Boolean(s.installedServerId))).toBe(true)
+      expect(entry?.mcpServers.map((s) => s.installedServerId)).toEqual(
+        expect.arrayContaining(dbServers.map((s) => s.id))
+      )
+    } finally {
+      releaseFillers.resolve(undefined)
+      realpathSpy.mockRestore()
     }
   })
 })

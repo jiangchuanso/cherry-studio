@@ -269,7 +269,7 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.input.perMillionTokens)).toEqual([2, 2])
   })
 
-  it('keeps unentered token rates unknown and saves an explicit zero', async () => {
+  it('keeps an unset token rate unknown on underflow and saves an explicit zero', async () => {
     const user = userEvent.setup()
     render(
       <EditModelDrawer
@@ -285,6 +285,11 @@ describe('EditModelDrawer', () => {
     await user.click(input)
     await user.tab()
     expect(updateModelMock).not.toHaveBeenCalled()
+
+    await user.type(input, '-1e-324')
+    await user.tab()
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(input).toHaveValue('')
 
     await user.type(input, '2')
     await user.tab()
@@ -823,6 +828,30 @@ describe('EditModelDrawer', () => {
     expect(minInputTokens).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_min_input_tokens')
     expect(updateModelMock).not.toHaveBeenCalled()
+  })
+
+  it('stops token price stepping at zero without reporting an invalid rate on blur', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...modelWithFullPricing,
+      pricing: {
+        input: { perMillionTokens: 0, currency: CURRENCY.USD },
+        output: { perMillionTokens: 2, currency: CURRENCY.USD }
+      }
+    }
+    render(<EditModelDrawer providerId="openai" model={model} open onClose={vi.fn()} />)
+    const input = screen.getByRole('spinbutton', { name: 'models.price.input' })
+
+    await user.click(input)
+    await user.keyboard('{ArrowUp}')
+    expect(input).toHaveValue('1')
+    await user.keyboard('{ArrowDown}{ArrowDown}')
+    await user.tab()
+
+    expect(input).toHaveValue('0')
+    expect(input).toHaveAttribute('aria-valuemin', '0')
+    expect(input).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('rejects a negative unknown input price but saves explicit zero and clearing', async () => {
