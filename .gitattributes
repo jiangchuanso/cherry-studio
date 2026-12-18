@@ -5,3 +5,5 @@ docs/website/*.json -text -whitespace
 /.yarn/**            linguist-vendored
 /.yarn/releases/*    binary
 /packages/provider-registry/compat/*-validator.mjs -diff linguist-generated=true
+# Fork: upstream and fork append distinct env vars at the same spot; keep both sets automatically.
+/.env.example merge=union
