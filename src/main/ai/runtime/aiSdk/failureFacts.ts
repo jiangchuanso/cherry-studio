@@ -108,7 +108,18 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   ) {
     return { ...facts, source: 'provider', kind: 'reliability', reason: 'invalid_response' }
   }
-  if (error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError) {
+  const runtimeException = error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError
+  // Pi Durable uses model_error for unanswered submissions and model-error for assistant message failures.
+  if (
+    !runtimeException &&
+    error instanceof Error &&
+    'reason' in error &&
+    (error.reason === 'model_error' || error.reason === 'model-error')
+  ) {
+    const provider = providerFailureFacts(error)
+    if (provider?.reason === 'model') return { ...facts, ...provider }
+  }
+  if (runtimeException) {
     return { ...facts, kind: 'defect', reason: 'runtime_exception' }
   }
   // A provider can reject a request inside a successful stream with a plain object.
@@ -117,6 +128,10 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
     const { statusCode, providerErrorCategory } = serializeError(error)
     if (statusCode === 413 && providerErrorCategory === 'payload') {
       return { ...facts, source: 'provider', kind: 'expected', reason: 'payload' }
+    }
+    if (!('errorSource' in error && error.errorSource === 'local')) {
+      const provider = providerFailureFacts(error)
+      if (provider) return { ...facts, ...provider }
     }
   }
   return facts
