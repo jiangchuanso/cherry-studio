@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n, { createInstance } from 'i18next'
-import { Component, memo, type ReactNode } from 'react'
-import { useCallback, useState } from 'react'
+import { Activity, Component, memo, type ReactNode, useCallback, useMemo, useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -23,6 +22,7 @@ import {
   useWindow
 } from '@cherrystudio/plugin-sdk/ui'
 import {
+  agentDiffSourcePoint,
   agentRightPanelSlot,
   agentSessionDetailsSlot,
   agentSessionHeaderSlot,
@@ -38,12 +38,16 @@ import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { ipcApi } from '@renderer/ipc'
 import { parseUiManifest } from '@renderer/services/plugins/pluginManifest'
 import type * as registerBuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
-import { attachPluginI18nBridge, UiPluginRegistry, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  attachPluginI18nBridge,
+  UiPluginRegistry,
+  uiPluginRegistry,
+  usePluginI18nBundleVersion
+} from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import * as websiteService from '@renderer/services/website'
 
-import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
-import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
+import { useAgentOverviewSlots } from '../AgentOverviewSlots'
 import {
   AgentSessionSidebarBadgeSlots,
   useAgentSessionSidebarBadgeContributions
@@ -64,6 +68,11 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
   getBuiltinUiPlugins: vi.fn(() => [])
 }))
+
+function OverviewSlots({ registry }: { registry: UiPluginRegistry }) {
+  const slots = useAgentOverviewSlots((_title, body) => body, registry)
+  return slots.map((slot) => slot.content)
+}
 
 describe('Renderer plugin host bridges', () => {
   beforeEach(() => {
@@ -791,6 +800,47 @@ describe('Renderer plugin host bridges', () => {
     bridgeDisposable.dispose()
   })
 
+  it('refreshes a memoized plugin title after hidden language changes, bundle edits and removal', async () => {
+    const testI18n = createInstance()
+    const pluginId = 'fixture.title'
+    const ns = getPluginI18nNamespace(pluginId)
+    await testI18n.init({
+      lng: 'en-US',
+      fallbackLng: 'en-US',
+      resources: { 'en-US': { [ns]: { title: 'Changes' } }, 'zh-CN': { [ns]: { title: '更改' } } }
+    })
+    function Title() {
+      const version = usePluginI18nBundleVersion(pluginId, testI18n)
+      const title = useMemo(() => {
+        version
+        return testI18n.t('title', { ns })
+      }, [version])
+      return <h2>{title}</h2>
+    }
+    const panel = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <Title />
+      </Activity>
+    )
+    const view = render(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('Changes')
+
+    view.rerender(panel('hidden'))
+    await act(() => testI18n.changeLanguage('zh-CN'))
+    view.rerender(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('更改')
+
+    view.rerender(panel('hidden'))
+    testI18n.addResourceBundle('zh-CN', ns, { title: '变更' }, true, true)
+    view.rerender(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('变更')
+
+    view.rerender(panel('hidden'))
+    testI18n.removeResourceBundle('zh-CN', ns)
+    view.rerender(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('Changes')
+  })
+
   it('refreshes mounted plugin translations on lazy bundle arrival and falls back to host keys', async () => {
     const pluginId = 'fixture.lazy.i18n'
     const registry = new UiPluginRegistry()
@@ -1094,7 +1144,7 @@ describe('Renderer plugin host bridges', () => {
     warnSpy.mockRestore()
   })
 
-  it('renders AgentSessionHeaderSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
+  it('renders OverviewSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const registry = new UiPluginRegistry()
     const openRightPanel = vi.fn()
@@ -1153,7 +1203,7 @@ describe('Renderer plugin host bridges', () => {
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
           <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel, openFileInEditor }}>
-            <AgentSessionHeaderSlots registry={registry} />
+            <OverviewSlots registry={registry} />
           </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
@@ -1168,7 +1218,7 @@ describe('Renderer plugin host bridges', () => {
     spy.mockRestore()
   })
 
-  it('renders AgentSessionDetailsSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
+  it('renders OverviewSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const registry = new UiPluginRegistry()
     const scope: AgentSessionScope = {
@@ -1214,7 +1264,7 @@ describe('Renderer plugin host bridges', () => {
         <CherryPluginUiHostProvider>
           <AgentSessionPluginProvider scope={scope}>
             <div data-testid="host-details-sibling">Host section</div>
-            <AgentSessionDetailsSlots registry={registry} />
+            <OverviewSlots registry={registry} />
           </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
@@ -1228,7 +1278,7 @@ describe('Renderer plugin host bridges', () => {
     render(
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
-          <AgentSessionDetailsSlots registry={registry} />
+          <OverviewSlots registry={registry} />
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
     )
@@ -1661,6 +1711,9 @@ describe('Renderer plugin host bridges', () => {
       expect(registry.getSettingsPage('builtin.github')?.contribution.titleKey).toBe('plugin.title')
       expect(registry.getPluginIcon('builtin.vcs')?.svgIcon).toBeTruthy()
       expect(registry.getPluginIcon('builtin.github')?.svgIcon).toBeTruthy()
+      // Git contributes diff scopes into the host Changes panel instead of registering a duplicate right panel.
+      expect(registry.getExtensions(agentRightPanelSlot).some((entry) => entry.pluginId === 'builtin.vcs')).toBe(false)
+      expect(registry.getExtensions(agentDiffSourcePoint).some((entry) => entry.pluginId === 'builtin.vcs')).toBe(true)
       expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([
         expect.objectContaining({
           pluginId: 'builtin.vcs',

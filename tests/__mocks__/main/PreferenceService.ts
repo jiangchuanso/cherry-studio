@@ -87,6 +87,15 @@ export class MockMainPreferenceService {
     }
   )
 
+  // Mock syncCommittedValue method
+  public syncCommittedValue = vi.fn(
+    async <K extends UnifiedPreferenceKeyType>(key: K, value: UnifiedPreferenceType[K]): Promise<void> => {
+      const oldValue = mockPreferenceState.get(key)
+      mockPreferenceState.set(key, value)
+      notifyMainSubscribers(key, value, oldValue)
+    }
+  )
+
   // Mock getMultiple method
   public getMultiple = vi.fn(<K extends UnifiedPreferenceKeyType>(keys: K[]) => {
     const result: any = {}

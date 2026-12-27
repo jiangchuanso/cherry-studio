@@ -52,8 +52,8 @@ expect(
 )
 expect('src/main/utils/automaticNetwork.ts', /CHERRY_STUDIO_AUTOMATIC_NETWORK/, 'runtime env override')
 expect('src/main/utils/automaticNetwork.ts', /MAIN_VITE_AUTOMATIC_NETWORK/, 'build-time env override')
+expect('src/main/services/analytics/config.ts', /isAutomaticNetworkAllowed\(\)/, 'analytics offline gate')
 for (const file of [
-  'src/main/services/AnalyticsService.ts',
   'src/main/services/AppUpdaterService.ts',
   'src/main/services/ProviderRegistryUpdaterService.ts',
   'src/main/services/RegionService.ts',

@@ -1,5 +1,5 @@
 import { GitPullRequest } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 
 import { usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
@@ -14,6 +14,9 @@ import {
 import {
   countPullRequestChecksByState,
   dedupeSessionOverviewPrEntries,
+  fetchWorkspaceStatusFresh,
+  markSessionPrListStale,
+  markWorkspaceStatusStale,
   type SessionOverviewPrEntry,
   sessionOverviewPrKey,
   sessionPrListCache,
@@ -40,7 +43,13 @@ function getPrIconColor(entry: SessionOverviewPrEntry): string {
  * workspace branch or PR-agent session bindings) using an SWR cache so toggling
  * Overview or switching sessions renders immediately without refetch flashes.
  */
-export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSessionScope }) {
+export function GitHubPrSummarySection({
+  scope,
+  renderSection
+}: {
+  readonly scope: AgentSessionScope
+  readonly renderSection?: (body: ReactNode, count?: ReactNode) => ReactNode
+}) {
   const { t } = usePluginTranslation()
   const client = usePluginRpcClient<GitHubRpcContract>()
   const { openRightPanel } = useAgentSessionActions()
@@ -84,11 +93,12 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
 
         if (workspacePath) {
           const shouldForce = force || Boolean(cached?.isStale)
-          const status = await workspaceStatusCache.fetch(
-            workspaceStatusCacheKey(workspacePath, scope.sessionId),
-            () => client.workspace.status({ workspacePath, sessionId: scope.sessionId, force: shouldForce }),
-            { force: shouldForce }
-          )
+          const statusKey = workspaceStatusCacheKey(workspacePath, scope.sessionId)
+          const fetcher = () =>
+            client.workspace.status({ workspacePath, sessionId: scope.sessionId, force: shouldForce })
+          const status = shouldForce
+            ? await fetchWorkspaceStatusFresh(statusKey, fetcher)
+            : await workspaceStatusCache.fetch(statusKey, fetcher)
           if (status.isGitHubRepo && status.ghInstalled && status.ghAuthenticated && status.pr) {
             const entry: SessionOverviewPrEntry = {
               host: status.host,
@@ -167,11 +177,19 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
     void load(false)
   }, [load])
 
-  useEffect(() => subscribeGitHubWorkspaceRefresh(workspacePath, () => void load(true)), [load, workspacePath])
+  useEffect(
+    () =>
+      subscribeGitHubWorkspaceRefresh(workspacePath, () => {
+        if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
+        markSessionPrListStale(scope.sessionId, workspacePath)
+        void load(false)
+      }),
+    [load, scope.sessionId, workspacePath]
+  )
 
   useVcsTargetBranchChanged(workspacePath, scope.sessionId, () => {
-    if (workspacePath) workspaceStatusCache.delete(workspaceStatusCacheKey(workspacePath, scope.sessionId))
-    sessionPrListCache.delete(cacheKey)
+    if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
+    markSessionPrListStale(scope.sessionId, workspacePath)
     void load(true)
   })
 
@@ -180,12 +198,8 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
   const visibleEntries = showAll ? entries : entries.slice(0, PREVIEW_ROW_LIMIT)
   const hasMore = entries.length > PREVIEW_ROW_LIMIT
 
-  return (
-    <section aria-label={t('details.pr.list_title')} className="border-t border-border-subtle px-3 py-2.5">
-      <div className="mb-1.5 flex items-center gap-1.5">
-        <span className="text-xs font-medium text-muted-foreground">{t('details.pr.list_title')}</span>
-        <span className="text-xs text-foreground-tertiary tabular-nums">{entries.length}</span>
-      </div>
+  const body = (
+    <>
       <div className="space-y-0.5">
         {visibleEntries.map((entry) => (
           <button
@@ -202,10 +216,10 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
               })
               openRightPanel(GITHUB_PR_PANEL_ID)
             }}
-            className="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover focus-visible:outline-none">
-            <GitPullRequest className={`size-3.5 shrink-0 ${getPrIconColor(entry)}`} strokeWidth={1.75} />
-            <span className="shrink-0 font-medium text-foreground tabular-nums">#{entry.number}</span>
-            <span className="min-w-0 flex-1 truncate text-foreground">{entry.title}</span>
+            className="flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 text-left text-xs transition-colors hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover focus-visible:outline-none">
+            <GitPullRequest className={`size-3.5 shrink-0 ${getPrIconColor(entry)}`} strokeWidth={1.5} />
+            <span className="shrink-0 font-normal tabular-nums">#{entry.number}</span>
+            <span className="min-w-0 flex-1 truncate">{entry.title}</span>
           </button>
         ))}
       </div>
@@ -213,10 +227,11 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
         <button
           type="button"
           onClick={() => setShowAll((prev) => !prev)}
-          className="mt-1 px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:underline focus-visible:outline-none">
+          className="mt-1 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:underline focus-visible:outline-none">
           {t(showAll ? 'details.pr.show_less' : 'details.pr.show_all')}
         </button>
       )}
-    </section>
+    </>
   )
+  return renderSection ? renderSection(body, entries.length) : body
 }

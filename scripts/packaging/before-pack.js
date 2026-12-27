@@ -260,6 +260,18 @@ function prepareSystemSpeechHelper(
 }
 exports.prepareSystemSpeechHelper = prepareSystemSpeechHelper
 
+function prepareInferenceMetricsHelper(
+  context,
+  buildNativeHelper = require('../../native/inference-metrics/scripts/build-native.cjs').buildNativeHelper
+) {
+  const platform = platformToArch[context.packager.platform.name]
+  const arch = Arch[context.arch]
+  if (platform === 'darwin') {
+    buildNativeHelper(arch, platform)
+  }
+}
+exports.prepareInferenceMetricsHelper = prepareInferenceMetricsHelper
+
 function stripMacMiseSymbols(projectDir, arch) {
   const binaryPath = path.join(projectDir, 'resources', 'binaries', `darwin-${arch}`, 'mise')
   const temporaryDir = fs.mkdtempSync(path.join(projectDir, '.mise-'))
@@ -338,10 +350,7 @@ const getNativeModuleFilters = (platform, arch) => {
     ...modulesUnavailableOnLinux.map((name) =>
       isLinuxTarget ? `!**/node_modules/${name}/**` : `!**/node_modules/${name}/prebuilds/!(${platform}-${arch})/**`
     ),
-    // Linux MXC uses its own PTY. Exclude node-pty entirely to avoid shipping the build host's pty.node.
-    platform === 'linux'
-      ? '!**/node_modules/node-pty/**'
-      : `!**/node_modules/node-pty/prebuilds/!(${platform}-${arch})/**`,
+    `!**/node_modules/node-pty/prebuilds/!(${platform}-${arch})/**`,
     `!**/node_modules/@koromix/koffi-!(${platform}-${arch})/**`,
     ...(platform === 'win32'
       ? [`!**/node_modules/@paymoapp/electron-shutdown-handler/prebuilds/!(win32-${arch})/**`]
@@ -364,6 +373,7 @@ exports.default = async function (context) {
   const platform = platformToArch[platformName]
 
   prepareSystemSpeechHelper(context)
+  prepareInferenceMetricsHelper(context)
 
   await prepareNativeModulesForElectron(context)
   buildSelectionPanel({ platform, arch })
