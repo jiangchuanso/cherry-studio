@@ -41,8 +41,8 @@ function current() {
   const userResponse =
     interactionKind === 0 ? ('stream' as const) : interactionKind <= 2 ? ('message' as const) : ('unavailable' as const)
   const autoApproveHeadlessTools = interactionKind === 4 || interactionKind === 5
-  const headlessTurn = currentTurn === 'headless'
-  const subagent = isClaude && (interactionKind === 2 || interactionKind === 3)
+  const headlessTurn = isClaude && interactionKind === 3
+  const subagent = isClaude && (interactionKind === 2 || interactionKind === 5)
 
   const insideRoots = cat === 'read' ? qual >= 2 : cat === 'edit' ? qual >= 1 : undefined
   const escalatedFromAcceptEdits = cat === 'edit' && qual === 2
