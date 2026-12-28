@@ -328,7 +328,7 @@ it('keeps failed phase steps visible while allowing later phases to run', () => 
         cancelled: () => false,
         steps: {
           launch: { outcome: 'success' },
-          cherryin_credentials: { outputs: { 'has-credentials': 'true' } },
+          cherryin_credentials: { outputs: { has_credentials: 'true' } },
           cherryin_browser: { outcome: 'success' }
         }
       })
