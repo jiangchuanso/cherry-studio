@@ -83,7 +83,11 @@ it('preserves GitHub actions and Agent context preferences in the built server',
     isGitHubRepo: true,
     pr: { state: 'OPEN', number: 42, title: 'Archive test', headRefName: 'feature', baseRefName: 'main' }
   }
-  const memoryCache = { get: (key: string) => (key.startsWith('workspace:') ? status : undefined), set: vi.fn() }
+  const memoryCache = {
+    get: (key: string) => (key.startsWith('workspace:') ? status : undefined),
+    set: vi.fn(),
+    clear: vi.fn()
+  }
   await server.setup({
     system: {},
     paths: { data: output, userAssets: output },

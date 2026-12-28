@@ -326,7 +326,11 @@ it('keeps failed phase steps visible while allowing later phases to run', () => 
     expect(
       runInNewContext(phase.if, {
         cancelled: () => false,
-        steps: { launch: { outcome: 'success' }, cherryin_browser: { outcome: 'success' } }
+        steps: {
+          launch: { outcome: 'success' },
+          cherryin_credentials: { outputs: { 'has-credentials': 'true' } },
+          cherryin_browser: { outcome: 'success' }
+        }
       })
     ).toBe(true)
   }
