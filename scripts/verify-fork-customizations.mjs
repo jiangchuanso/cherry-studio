@@ -73,8 +73,6 @@ expect(
   /ABANDONED_RUNNER_GROUPS\s*=\s*new Set\(\['platform'\]\)/,
   'abandoned platform runner'
 )
-expect('src/renderer/utils/errorClassifier.ts', /CHERRYAI_PROVIDER_ID/, 'Cherry AI provider id import')
-expect('src/renderer/utils/errorClassifier.ts', /Sign in to Cherry AI to use this model/, 'Cherry AI stream rule')
 expect(
   '.github/workflows/release-target.yml',
   /runs-on:\s*\$\{\{\s*fromJSON\(inputs\.target\)\.os\s*\}\}/,

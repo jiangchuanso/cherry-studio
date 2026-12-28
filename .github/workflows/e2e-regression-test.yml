@@ -592,13 +592,28 @@ jobs:
           --run-dir "$RUN_DIR"
           --phase system
 
+      - name: Check CherryIN credentials
+        id: cherryin_credentials
+        if: "!cancelled() && steps.launch.outcome == 'success' && (needs.resolve.outputs.task == 'all' || contains(format(',{0},', needs.resolve.outputs.task), ',cherryin-chat,'))"
+        shell: bash
+        env:
+          CHERRYIN_ACCOUNT: ${{ secrets.CHERRY_TEST_CHERRYIN_ACCOUNT }}
+          CHERRYIN_PASSWORD: ${{ secrets.CHERRY_TEST_CHERRYIN_PASSWORD }}
+        run: |
+          if [[ -z "$CHERRYIN_ACCOUNT" || -z "$CHERRYIN_PASSWORD" ]]; then
+            echo "has-credentials=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::CHERRY_TEST_CHERRYIN_ACCOUNT / CHERRY_TEST_CHERRYIN_PASSWORD are not configured; skipping the CherryIN phase."
+            exit 0
+          fi
+          echo "has-credentials=true" >> "$GITHUB_OUTPUT"
+
       - name: Install Chromium for CherryIN authorization
         id: cherryin_browser
-        if: "!cancelled() && steps.launch.outcome == 'success' && (needs.resolve.outputs.task == 'all' || contains(format(',{0},', needs.resolve.outputs.task), ',cherryin-chat,'))"
+        if: "!cancelled() && steps.launch.outcome == 'success' && steps.cherryin_credentials.outputs.has-credentials == 'true'"
         run: pnpm exec playwright install --only-shell chromium
 
       - name: Phase - CherryIN
-        if: "!cancelled() && steps.cherryin_browser.outcome == 'success'"
+        if: "!cancelled() && steps.cherryin_browser.outcome == 'success' && steps.cherryin_credentials.outputs.has-credentials == 'true'"
         timeout-minutes: 15
         shell: bash
         env:
