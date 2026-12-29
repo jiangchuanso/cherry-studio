@@ -183,6 +183,9 @@ patchedDependencies:
   # Omit IP-literal SNI servername in ProxyAgent CONNECT handshakes (Node 26 enforces RFC 6066 / DEP0123).
   # Remove once an upstream undici 7.x release runs util.getServerName(proxyHostname) in proxy-agent.js.
   undici@7.30.5: patches/undici@7.30.5.patch
+  # strict-url-sanitise@0.0.1 only exposes an `import` export condition; Playwright's CJS
+  # test loader requires the package when listing E2E specs. Node 24+/26 can require ESM.
+  strict-url-sanitise@0.0.1: patches/strict-url-sanitise@0.0.1.patch
   # Expose VirtualizerHandle.cancelScroll() so reading-mode transitions can stop an in-flight 150ms scrollToIndex retry loop without starting a new one.
   # Remove when upstream virtua exposes a scroll cancellation API.
   virtua@0.56.1: patches/virtua@0.56.1.patch

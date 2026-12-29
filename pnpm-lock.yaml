@@ -291,6 +291,7 @@ patchedDependencies:
   ppu-paddle-ocr@6.0.0: 462a2a1d24fd9bdf645bed35f34c90d24b40389443b802018f77b85911f08096
   rtf.js@3.0.9: 82e4f72df148ddd2284cdc02177c38fb09fa4b12174e52fb83b3b922afd810fd
   sherpa-onnx-node@2.0.3: 380ddce2d05bd3d869bace1d0e0693123daab82f8a68dff93f2ced8eddc74df8
+  strict-url-sanitise@0.0.1: 16c764967212fb866082a8fd63fff36552ea2b847041d37967b1ebe9b737030f
   tesseract.js@6.0.1: a131c9f36e950911e9fc548408131145a3e5e53977d67abe5196f6b23b32bb6e
   undici@7.30.5: e4789c3b252884626eb3bce479051fb1869e4ab12f27a5ff84001dc99c855bdf
   vfile-location@5.0.3: 6097261bdbbe25fe41510bbc0dce191ef33ffc8f0f5d92904d4f01a7c3ed5db2
@@ -1503,7 +1504,7 @@ importers:
         version: 8.0.5(supports-color@8.1.1)
       strict-url-sanitise:
         specifier: ^0.0.1
-        version: 0.0.1
+        version: 0.0.1(patch_hash=16c764967212fb866082a8fd63fff36552ea2b847041d37967b1ebe9b737030f)
       string-width:
         specifier: ^7.2.0
         version: 7.2.0
@@ -33057,7 +33058,7 @@ snapshots:
 
   strict-event-emitter@0.5.1: {}
 
-  strict-url-sanitise@0.0.1: {}
+  strict-url-sanitise@0.0.1(patch_hash=16c764967212fb866082a8fd63fff36552ea2b847041d37967b1ebe9b737030f): {}
 
   string-ts@2.3.1: {}
 
