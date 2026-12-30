@@ -82,6 +82,11 @@ type DiscordMessage = {
  */
 const DISCORD_STREAM_THROTTLE_MS = 1200
 
+// The allowlist accepts raw IDs as well as channel:<id> and dm:<id>.
+function resolveDiscordChannelId(chatId: string): string {
+  return encodeURIComponent(chatId.split(':')[1] ?? chatId)
+}
+
 /**
  * Manages a single streaming response by creating a message, then
  * editing it in-place with throttled updates via FlushController.
@@ -564,7 +569,7 @@ class DiscordAdapter extends ChannelAdapter {
     if (!this.isAllowed(chatId, msg.channel_id)) return
 
     const { text, imageUrls, fileAttachments } = this.parseMessageContent(msg)
-    if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
+    if (!text && !msg.attachments?.length) return
 
     using delivery = this.reserveInbound(chatId)
     if (isSlashCommand(text)) {
@@ -600,6 +605,16 @@ class DiscordAdapter extends ChannelAdapter {
 
       if (delivery.previous) await delivery.previous
       if (this.shouldStop) return
+
+      const hasContent = !!(text || images || files)
+      if ((images?.length ?? 0) + (files?.length ?? 0) < (msg.attachments?.length ?? 0)) {
+        const notice = hasContent ? t('common.channel_attachment_dropped') : t('common.channel_message_dropped')
+        this.sendMessage(chatId, notice).catch((error) => {
+          this.log.warn('Failed to send Discord attachment notice', { chatId, error: String(error) })
+        })
+      }
+      if (!hasContent) return
+
       this.emit('message', {
         chatId,
         userId: msg.author.id,
@@ -754,7 +769,7 @@ class DiscordAdapter extends ChannelAdapter {
 
   // oxlint-disable-next-line no-unused-vars -- abstract method signature
   async sendMessage(chatId: string, text: string, _opts?: SendMessageOptions): Promise<void> {
-    await this.postChunks(chatId.split(':')[1], splitMarkdownMessage(text, DISCORD_MAX_LENGTH))
+    await this.postChunks(resolveDiscordChannelId(chatId), splitMarkdownMessage(text, DISCORD_MAX_LENGTH))
   }
 
   private async postChunks(channelId: string, chunks: string[], continuing = false): Promise<void> {
@@ -770,7 +785,7 @@ class DiscordAdapter extends ChannelAdapter {
   }
 
   async sendTypingIndicator(chatId: string): Promise<void> {
-    const channelId = chatId.split(':')[1]
+    const channelId = resolveDiscordChannelId(chatId)
     try {
       await this.apiRequest(`${DISCORD_API_BASE}/channels/${channelId}/typing`, {
         method: 'POST'
@@ -783,7 +798,7 @@ class DiscordAdapter extends ChannelAdapter {
   // ─── Streaming ─────────────────────────────────────────────────
 
   override async onTextUpdate(chatId: string, fullText: string): Promise<void> {
-    const discordChannelId = chatId.split(':')[1]
+    const discordChannelId = resolveDiscordChannelId(chatId)
     let controller = this.streamingControllers.get(chatId)
     if (!controller || controller.completed) {
       controller = new DiscordStreamingController(
