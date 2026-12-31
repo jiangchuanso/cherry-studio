@@ -99,6 +99,16 @@ expect(
   /upsertJoin\('target', USER_SKILL, false\)/,
   'fork-safe skill approval test'
 )
+expect(
+  'src/main/services/remoteAccess/__tests__/agentControls.test.ts',
+  /agentId: 'agent-builtin', skillId: 'skill-1', isEnabled: false/,
+  'fork-safe remote agent skill test'
+)
+expect(
+  'packages/file-preview/src/__tests__/PreviewOptions.test.tsx',
+  /await waitFor\(\(\) => expect\(screen\.getByTestId\('docx-preview-zoom-value'\)\)\.toHaveTextContent\('38%'\)\)/,
+  'fit-width effect settling assertion'
+)
 
 checks++
 const envLines = read('.env.example').split(/\r?\n/)

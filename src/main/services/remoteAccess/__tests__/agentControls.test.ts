@@ -19,6 +19,7 @@ import {
 } from '@cherrystudio/remote-protocol/agent'
 import { createDeviceIdentity, deviceIdentityId, type SecureChannel } from '@cherrystudio/remote-transport'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
@@ -346,6 +347,9 @@ describe('remote agent controls (#30652)', () => {
         updatedAt: 1
       })
       .run()
+    // Upstream defaults an unbound skill to disabled; this fork defaults every skill to enabled.
+    // Pin the binding explicitly so the redaction assertion holds on both branches.
+    dbh.db.insert(agentSkillTable).values({ agentId: 'agent-builtin', skillId: 'skill-1', isEnabled: false }).run()
     dbh.db
       .insert(knowledgeBaseTable)
       .values({
