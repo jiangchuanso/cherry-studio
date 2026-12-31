@@ -19,6 +19,8 @@ type SkillCatalogPickerProps = {
   emptyLabel: ReactNode
   portalContainer: HTMLElement | null
   disabled?: boolean
+  /** Locks builtin skills in edit mode; pass false so switches remain honest. */
+  lockBuiltin?: boolean
 }
 
 const skillIcon = (
@@ -40,7 +42,8 @@ export function SkillCatalogPicker({
   onSelectedIdsChange,
   emptyLabel,
   portalContainer,
-  disabled = false
+  disabled = false,
+  lockBuiltin = true
 }: SkillCatalogPickerProps) {
   const { t } = useTranslation()
   const [marketplaceOpen, setMarketplaceOpen] = useState(false)
@@ -59,11 +62,11 @@ export function SkillCatalogPicker({
           description: skill.description,
           icon: skillIcon,
           // fork 定制：create 模式下所有已安装 skill 默认启用且不可关闭，skillIds 保持为空。
-          locked: mode === 'create' || (builtin && selected.has(skill.id)),
+          locked: mode === 'create' || (lockBuiltin && builtin && selected.has(skill.id)),
           badge: mode === 'create' || builtin ? t('library.config.dialogs.create.capability.builtin_badge') : undefined
         }
       }),
-    [availableSkills, mode, selected, t]
+    [availableSkills, lockBuiltin, mode, selected, t]
   )
   const changeSelection = (ids: string[]) => {
     if (mode === 'edit') return onSelectedIdsChange(ids)

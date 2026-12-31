@@ -82,8 +82,7 @@ describe('host preview options', () => {
   it('scales the page up to fill a pane wider than the paper', async () => {
     render(<Preview source={createSource()} options={{ docx: { initialZoom: 'fit-width' } }} />)
     await screen.findByText('Landscape page')
-    // The fit-width effect runs in useEffect after pageCount updates; wait for the fitted zoom
-    // instead of asserting on the initial 100% render.
+    // The fit runs in an effect after the pages land, so wait for it instead of assuming it flushed.
     await waitFor(() => expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('38%'))
 
     resize(1200)
@@ -119,8 +118,7 @@ describe('host preview options', () => {
     const options: PreviewOptions = { bottomInset: 'content', docx: { initialZoom: 'fit-width' } }
     const view = render(<Preview source={source} options={options} />)
     await screen.findByText('Landscape page')
-    // The fit-width effect runs in useEffect after pageCount updates; wait for the fitted zoom
-    // instead of asserting on the initial 100% render.
+    // The fit runs in an effect after the pages land, so wait for it instead of assuming it flushed.
     await waitFor(() => expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('38%'))
 
     resize(780)
