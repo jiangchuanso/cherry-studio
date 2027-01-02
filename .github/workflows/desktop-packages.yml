@@ -8,8 +8,13 @@ run-name: Desktop packages (${{ github.event.inputs.platform || 'all' }}) @ ${{ 
 # This workflow keeps the same build commands and the same artifact contract but has no
 # repository guard, so this repository can actually ship packages.
 #
-# Artifacts (renamed by scripts/artifact-build-completed.js, validated by
-# scripts/release/validate-edition-artifacts.js):
+# Upstream unified desktop distribution (#25197): there is one installer set per
+# platform/architecture, with the region resolved at runtime from the account and
+# local settings. The retired CN bridge build path (`build:win:cn`, `build:linux:cn`,
+# `validate-edition-artifacts.js`) is therefore gone.
+#
+# Artifacts (renamed by scripts/packaging/artifact-build-completed.js, validated against
+# scripts/release/artifacts.js):
 #   * Cherry-Studio-<version>-win-x64-setup.exe / -portable.exe   (windows-latest)
 #   * Cherry-Studio-<version>-linux-arm64.deb                      (ubuntu-latest)
 #
@@ -41,13 +46,12 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ matrix.edition }} (${{ matrix.os }})
+    name: Build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
 
     strategy:
       fail-fast: false
       matrix:
-        edition: [global, cn]
         os: ${{ fromJSON(
           github.event.inputs.platform == 'linux' && '["ubuntu-latest"]' ||
           github.event.inputs.platform == 'windows' && '["windows-latest"]' ||
@@ -92,7 +96,7 @@ jobs:
 
       - name: Build Windows
         if: matrix.os == 'windows-latest'
-        run: pnpm ${{ matrix.edition == 'cn' && 'build:win:cn' || 'build:win' }}
+        run: pnpm build:win
         env:
           ELECTRON_BUILDER_7Z_FILTER: BCJ
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -113,7 +117,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get install -y rpm libglib2.0-dev libgdk-pixbuf-2.0-dev libevdev-dev libxtst-dev libx11-dev libxfixes-dev libwayland-dev
-          pnpm ${{ matrix.edition == 'cn' && 'build:linux:cn' || 'build:linux' }}
+          pnpm build:linux
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: --max-old-space-size=8192
@@ -127,8 +131,29 @@ jobs:
           RENDERER_VITE_AIHUBMIX_SECRET: ${{ secrets.RENDERER_VITE_AIHUBMIX_SECRET }}
           RENDERER_VITE_PPIO_APP_SECRET: ${{ secrets.RENDERER_VITE_PPIO_APP_SECRET }}
 
-      - name: Validate edition release artifacts
-        run: node scripts/release/validate-edition-artifacts.js "${{ matrix.edition }}"
+      - name: Validate release artifacts
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs')
+          const path = require('node:path')
+          const { getExpectedReleaseArtifacts } = require('./scripts/release/artifacts')
+          const platform = process.env.PLATFORM
+          const expected = getExpectedReleaseArtifacts({
+            platform,
+            productName: 'Cherry Studio',
+            version: require('./package.json').version
+          })
+          const missing = expected.files.filter(
+            (fileName) => !fs.statSync(path.join('dist', fileName), { throwIfNoEntry: false })?.isFile()
+          )
+          if (missing.length > 0) {
+            throw new Error(`Missing ${platform} release artifacts: ${missing.join(', ')}`)
+          }
+          console.log(`Validated ${platform} release artifacts: ${expected.files.join(', ')}`)
+          NODE
 
       - name: Verify Kylin V10 SP1 (glibc 2.31) compatibility and desktop icon
         if: matrix.os == 'ubuntu-latest'
@@ -246,7 +271,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v7
         with:
-          name: desktop-${{ matrix.os }}-${{ matrix.edition }}
+          name: desktop-${{ matrix.os }}
           path: |
             dist/*-win-x64-setup.exe
             dist/*-win-x64-portable.exe
@@ -256,7 +281,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
-          name: desktop-${{ matrix.os }}-${{ matrix.edition }}
+          name: desktop-${{ matrix.os }}
           path: |
             dist/*-linux-arm64.deb
           if-no-files-found: error
@@ -292,12 +317,8 @@ jobs:
           mkdir -p release-assets
           shopt -s nullglob
           for d in raw-packages/desktop-*; do
-            name="$(basename "$d")"
-            if [[ "$name" == *-cn ]]; then ed=cn; else ed=global; fi
             for f in "$d"/*-win-x64-setup.exe "$d"/*-win-x64-portable.exe "$d"/*-linux-arm64.deb; do
-              base="$(basename "$f")"
-              [[ "$ed" == cn ]] && base="cn-${base}"
-              cp "$f" "release-assets/${base}"
+              cp "$f" "release-assets/$(basename "$f")"
             done
           done
           echo "Release assets:"

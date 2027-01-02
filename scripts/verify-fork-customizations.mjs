@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
 const root = path.resolve(import.meta.dirname, '..')
@@ -81,6 +81,17 @@ expect(
 expectAbsent('.github/workflows/release-target.yml', /WIN_SIGN:\s*true/, 'self-hosted signing')
 expect('.github/workflows/ci.yml', /FEISHU_WEBHOOK_URL is not configured/, 'missing Feishu secret skip')
 expect('README.md', /\.\/README\.zh-CN\.md/, 'Chinese README entry')
+
+// Guard the fork-owned Desktop Packages workflow against upstream removing scripts it calls.
+checks++
+for (const match of read('.github/workflows/desktop-packages.yml').matchAll(
+  /scripts\/[A-Za-z0-9._/-]+\.(?:js|mjs|cjs)\b/g
+)) {
+  const scriptPath = match[0]
+  if (!existsSync(path.join(root, scriptPath))) {
+    failures.push(`.github/workflows/desktop-packages.yml: missing script ${scriptPath}`)
+  }
+}
 
 // Linux packaging deviations (Kylin glibc floor).
 expect(
