@@ -363,6 +363,10 @@ const getNativeModuleFilters = (platform, arch) => {
       .filter(([target]) => target !== platform)
       .map(([, binaries]) => `!${MXC_BIN_DIR}/${arch}/${binaries}`),
     `!${MXC_BIN_DIR}/${arch}/{unix-test-proxy,wxc-test-proxy.exe}`,
+    // Fork Kylin rule: MXC's Linux libmxc_ffi.so and lxc-exec require GLIBC_2.34,
+    // above the Kylin V10 SP1 floor (2.31). Omit them on Linux; MxcBackend's native
+    // discovery catches the load failure and reports sandbox unavailable.
+    ...(isLinuxTarget ? [`!${MXC_BIN_DIR}/*/{libmxc_ffi.so,lxc-exec}`] : []),
     `!**/node_modules/@earendil-works/pi-tui/native/!(${platform})/**`,
     `!**/node_modules/@earendil-works/pi-tui/native/${platform}/prebuilds/!(${platform}-${arch})/**`,
     '!**/node_modules/node-pty/{build,src,deps,third_party}/**'

@@ -48,9 +48,10 @@ off, so Linux users simply do not get the selection assistant. Windows and macOS
 To restore it on Linux, publish glibc-2.28-compatible `selection-hook` prebuilds the way `better-sqlite3` does and
 override the packaged `.node` in `afterPack` instead of widening this exclusion.
 
-`@cursor/sdk-linux-*/bin/cursorsandbox` is also excluded from Linux packages. That optional local-sandbox helper is
-linked against GLIBC_2.39, above the Kylin floor; `rg` and the tree-sitter bindings in the same packages require at
-most GLIBC_2.25 and are still shipped.
+`@cursor/sdk-linux-*/bin/cursorsandbox` and `@microsoft/mxc-sdk/bin/*/{libmxc_ffi.so,lxc-exec}` are also excluded
+from Linux packages. Those optional local-sandbox helpers are linked against GLIBC_2.39 and GLIBC_2.34 respectively,
+above the Kylin floor; `rg`, the tree-sitter bindings, and the rest of the SDK require at most GLIBC_2.25 and are
+still shipped. `MxcBackend` catches the native discovery failure and reports the sandbox as unavailable on Kylin.
 
 ## Updating the Prebuild
 

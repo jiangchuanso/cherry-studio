@@ -217,9 +217,9 @@ jobs:
               *) expected_machine="X86-64" ;;
             esac
             worst="$MAX_GLIBC"
-            worst_file=""
             checked=0
             skipped=0
+            violations=()
             for f in "${elfs[@]}"; do
               machine="$(readelf -h "$f" 2>/dev/null | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p')" || true
               # Only skip when the ELF is positively identified as another architecture;
@@ -236,15 +236,20 @@ jobs:
               need="$(readelf -V "$f" 2>/dev/null | grep -aoE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' | sort -uV | tail -1)" || true
               [ -z "$need" ] && continue
               highest="$(printf '%s\n%s\n' "$worst" "$need" | sort -V | tail -1)"
-              if [ "$highest" != "$worst" ]; then
-                worst="$highest"
-                worst_file="$f"
+              [ "$highest" != "$worst" ] && worst="$highest"
+              if [ "$(printf '%s\n%s\n' "$MAX_GLIBC" "$need" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then
+                rel="${f#"$workdir"/}"
+                violations+=("GLIBC $need: $rel")
               fi
             done
             echo "checked $checked ${arch} ELFs (skipped $skipped other-architecture binaries)"
-            echo "highest GLIBC requirement: $worst (from ${worst_file:-none})"
-            if [ "$(printf '%s\n%s\n' "$MAX_GLIBC" "$worst" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then
-              echo "::error::$deb needs GLIBC $worst but Kylin V10 SP1 only has $MAX_GLIBC (offender: $worst_file)"
+            echo "highest GLIBC requirement: $worst"
+            if [ ${#violations[@]} -gt 0 ]; then
+              echo "::error::$deb needs GLIBC newer than $MAX_GLIBC (Kylin V10 SP1). Violations:"
+              for violation in "${violations[@]}"; do
+                echo "  - $violation"
+                echo "::error::  $violation"
+              done
               status=1
             fi
 

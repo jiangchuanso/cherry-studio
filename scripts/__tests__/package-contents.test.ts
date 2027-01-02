@@ -392,7 +392,11 @@ describe('packaged dependency contents', () => {
         for (const [targetPlatform, files] of Object.entries(nativeFiles)) {
           for (const entry of files) {
             const file = `${root}/bin/${targetArch}/${entry}`
-            expect(includesFile(file, patterns), file).toBe(targetPlatform === platform && targetArch === arch)
+            // Fork Kylin rule: MXC's Linux native libraries need GLIBC_2.34 and are omitted.
+            const omittedOnLinux = platform === 'linux' && targetPlatform === 'linux' && files.includes(entry)
+            expect(includesFile(file, patterns), file).toBe(
+              targetPlatform === platform && targetArch === arch && !omittedOnLinux
+            )
           }
         }
         for (const entry of ['unix-test-proxy', 'wxc-test-proxy.exe']) {

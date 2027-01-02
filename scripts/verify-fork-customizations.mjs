@@ -111,6 +111,11 @@ expect(
   'cursor sandbox glibc exclusion'
 )
 expect(
+  'scripts/packaging/before-pack.js',
+  /!\$\{MXC_BIN_DIR\}\/\*\/\{libmxc_ffi\.so,lxc-exec\}/,
+  'mxc linux glibc exclusion'
+)
+expect(
   'src/main/ai/mcp/servers/__tests__/agentConfigTools.integration.test.ts',
   /upsertJoin\('target', USER_SKILL, false\)/,
   'fork-safe skill approval test'
