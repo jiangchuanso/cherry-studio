@@ -102,7 +102,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: --max-old-space-size=8192
           # Upstream enables Sentry unconditionally; here it is only enabled when the
-          # token is configured, otherwise scripts/electron.vite.config.ts throws.
+          # token is configured, otherwise electron.vite.config.ts throws.
           SENTRY_SOURCE_MAP_UPLOAD: ${{ secrets.SENTRY_AUTH_TOKEN != '' && 'true' || 'false' }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
