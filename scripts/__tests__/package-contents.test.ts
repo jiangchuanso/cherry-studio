@@ -349,6 +349,12 @@ describe('packaged dependency contents', () => {
                 ? targetPlatform === 'win32' && targetArch === 'x64'
                 : matchesTarget
             expect(includesFile(cursorFile, patterns), cursorFile).toBe(expectedCursor)
+            // Fork Kylin rule: cursorsandbox needs GLIBC_2.39, so Linux packages omit only
+            // this optional helper while keeping rg and the tree-sitter bindings.
+            const sandboxFile = `${modules}/@cursor/sdk-${targetPlatform}-${targetArch}/bin/${
+              targetPlatform === 'win32' ? 'cursorsandbox.exe' : 'cursorsandbox'
+            }`
+            expect(includesFile(sandboxFile, patterns), sandboxFile).toBe(expectedCursor && platform !== 'linux')
           }
         }
       }

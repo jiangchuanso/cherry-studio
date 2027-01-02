@@ -349,6 +349,10 @@ const getNativeModuleFilters = (platform, arch) => {
     ...modulesUnavailableOnLinux.map((name) =>
       isLinuxTarget ? `!**/node_modules/${name}/**` : `!**/node_modules/${name}/prebuilds/!(${platform}-${arch})/**`
     ),
+    // Fork Kylin rule: @cursor/sdk-linux-* ships cursorsandbox linked against GLIBC_2.39,
+    // above the Kylin V10 SP1 floor (2.31). Omit only the optional sandbox helper on Linux;
+    // rg and tree-sitter bindings in the same package stay compatible and ship normally.
+    ...(isLinuxTarget ? ['!**/node_modules/@cursor/sdk-linux-*/bin/cursorsandbox'] : []),
     `!**/node_modules/node-pty/prebuilds/!(${platform}-${arch})/**`,
     `!**/node_modules/@koromix/koffi-!(${platform}-${arch})/**`,
     ...(platform === 'win32'

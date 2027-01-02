@@ -106,6 +106,11 @@ expect(
 )
 expect('native/external-app/build.cjs', /LINUX_GLIBC_BASELINE = '2\.31'/, 'external-app glibc floor')
 expect(
+  'scripts/packaging/before-pack.js',
+  /!\*\*\/node_modules\/@cursor\/sdk-linux-\*\/bin\/cursorsandbox/,
+  'cursor sandbox glibc exclusion'
+)
+expect(
   'src/main/ai/mcp/servers/__tests__/agentConfigTools.integration.test.ts',
   /upsertJoin\('target', USER_SKILL, false\)/,
   'fork-safe skill approval test'
