@@ -697,6 +697,23 @@ function isLocalResourceUrl(url: string, baseUrl: string): boolean {
 
 const RESOURCE_ATTRIBUTES = ['src', 'poster', 'data', 'xlink:href'] as const
 
+/**
+ * Lists the candidate URLs of a `srcset`. As in the HTML parser, a URL runs to the next whitespace, so commas inside
+ * data URLs belong to it. Commas that end a URL are left in place: callers only look at its protocol.
+ */
+function parseSrcsetUrls(srcset: string): string[] {
+  const urls: string[] = []
+  let rest = srcset
+  while ((rest = rest.replace(/^[\t\n\f\r ,]+/, ''))) {
+    const [url] = rest.match(/^[^\t\n\f\r ]+/)!
+    urls.push(url)
+    rest = rest.slice(url.length)
+    // Descriptors run to the next comma outside parentheses, unless a comma already closed the candidate.
+    if (!url.endsWith(',')) rest = rest.replace(/^(?:\([^)]*\)?|[^,(]+)*/, '')
+  }
+  return urls
+}
+
 /** True when the element references a resource outside the local-only policy. */
 function hasNonLocalResource(el: Element, baseUrl: string): boolean {
   const tag = el.tagName.toLowerCase()
@@ -707,11 +724,36 @@ function hasNonLocalResource(el: Element, baseUrl: string): boolean {
     if (value && !value.startsWith('#') && !isLocalResourceUrl(value.trim(), baseUrl)) return true
   }
   const srcset = el.getAttribute('srcset')
-  if (srcset) {
-    const candidates = srcset.split(',').map((entry) => entry.trim().split(/\s+/)[0])
-    if (candidates.some((candidate) => candidate && !isLocalResourceUrl(candidate, baseUrl))) return true
-  }
-  return false
+  return srcset !== null && parseSrcsetUrls(srcset).some((url) => !isLocalResourceUrl(url, baseUrl))
+}
+
+/**
+ * html-to-image only embeds an image's `src`, so an image with just a `srcset` fails the whole export. Pins the candidate
+ * the browser rendered as `src`, at its laid-out size (a 2x pick loses its density); returns a restore function.
+ */
+async function pinLocalSrcsetImages(doc: Document, win: Window): Promise<() => void> {
+  const restores: Array<() => void> = []
+  const images = Array.from(doc.querySelectorAll<HTMLImageElement>('img[srcset]')).filter(
+    (image) => !hasNonLocalResource(image, doc.baseURI)
+  )
+  await Promise.all(
+    images.map(async (image) => {
+      for (const name of ['src', 'srcset', 'style', 'loading']) {
+        const value = image.getAttribute(name)
+        restores.push(() => (value === null ? image.removeAttribute(name) : image.setAttribute(name, value)))
+      }
+      image.loading = 'eager'
+      if (!image.complete) await waitForSwapSettle(image)
+      const { width, height } = win.getComputedStyle(image)
+      const source = image.currentSrc || image.getAttribute('src') || TRANSPARENT_IMAGE_PLACEHOLDER
+      image.style.width = width
+      image.style.height = height
+      image.removeAttribute('srcset')
+      image.src = source
+      await waitForSwapSettle(image)
+    })
+  )
+  return () => restores.forEach((restore) => restore())
 }
 
 const CSS_URL_PROPERTIES = [
@@ -977,6 +1019,179 @@ function assertRestrictedCaptureIsSafe(doc: Document, win: Window): void {
   }
 }
 
+const EXCLUDED_SCROLL_CONTAINER_TAGS = new Set([
+  'textarea',
+  'input',
+  'select',
+  'iframe',
+  'canvas',
+  'video',
+  'img',
+  'svg'
+])
+const TABLE_STRUCTURAL_TAGS = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'colgroup'])
+const OVERFLOW_SCROLL_VALUES = new Set(['auto', 'scroll', 'hidden', 'overlay'])
+const STICKY_OFFSET_EPSILON = 0.01
+
+type StyledElement = HTMLElement | SVGElement
+
+function isStyledElement(node: Node, iframeWin: Window & typeof globalThis): node is StyledElement {
+  // Nodes inside the iframe belong to the iframe's realm, not the parent window's constructors.
+  return node instanceof iframeWin.HTMLElement || node instanceof iframeWin.SVGElement
+}
+
+function restoreElementScroll(el: Element, left: number, top: number): void {
+  if (typeof el.scrollTo === 'function') {
+    try {
+      el.scrollTo({ left, top, behavior: 'instant' })
+      return
+    } catch {
+      // Fallback for environments (e.g. jsdom) that lack scrollTo or reject ScrollToOptions.
+    }
+  }
+  el.scrollLeft = left
+  el.scrollTop = top
+}
+
+function findNearestScrollContainer(el: Element, doc: Document, win: Window): Element | null {
+  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+    if (parent === doc.documentElement || parent === doc.scrollingElement) return parent
+    const style = win.getComputedStyle(parent)
+    if (OVERFLOW_SCROLL_VALUES.has(style.overflowX) || OVERFLOW_SCROLL_VALUES.has(style.overflowY)) return parent
+  }
+  return null
+}
+
+/**
+ * html-to-image serializes cloned DOM via SVG `<foreignObject>`, which drops runtime `scrollTop`/`scrollLeft`.
+ * Temporarily translates inner scrolled contents and neutralizes sticky descendants before cloning, then restores both.
+ */
+function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
+  const iframeWin = win as Window & typeof globalThis
+  const scrolledContainers: Array<{ el: Element; left: number; top: number }> = []
+
+  for (const el of doc.querySelectorAll('*')) {
+    if (el === doc.documentElement || el === doc.scrollingElement) continue
+    if (EXCLUDED_SCROLL_CONTAINER_TAGS.has(el.localName)) continue
+    if (el.scrollTop !== 0 || el.scrollLeft !== 0) {
+      scrolledContainers.push({ el, left: el.scrollLeft, top: el.scrollTop })
+    }
+  }
+  if (scrolledContainers.length === 0) return () => {}
+
+  // Step 1: Read-only collection of sticky displacement before mutating any container child transform.
+  const stickyOffsets: Array<{ el: StyledElement; dx: number; dy: number }> = []
+  for (const { el: container } of scrolledContainers) {
+    for (const node of container.querySelectorAll('*')) {
+      if (!isStyledElement(node, iframeWin)) continue
+      if (win.getComputedStyle(node).position !== 'sticky') continue
+      if (findNearestScrollContainer(node, doc, win) !== container) continue
+
+      const liveRect = node.getBoundingClientRect()
+      const prevStyle = node.getAttribute('style')
+      let staticRect: DOMRect
+      try {
+        node.style.setProperty('position', 'static', 'important')
+        staticRect = node.getBoundingClientRect()
+      } finally {
+        if (prevStyle === null) node.removeAttribute('style')
+        else node.setAttribute('style', prevStyle)
+      }
+      const dx = liveRect.left - staticRect.left
+      const dy = liveRect.top - staticRect.top
+      if (Math.abs(dx) > STICKY_OFFSET_EPSILON || Math.abs(dy) > STICKY_OFFSET_EPSILON) {
+        stickyOffsets.push({ el: node, dx, dy })
+      }
+    }
+  }
+
+  // Step 2: Merge container scroll translations and sticky counter-offsets into one inline style pass.
+  const offsets = new Map<StyledElement, { dx: number; dy: number; neutralizeSticky: boolean }>()
+  const textWrappers: Array<{ container: Element; wrapper: HTMLDivElement }> = []
+  const addOffset = (el: StyledElement, dx: number, dy: number, neutralizeSticky = false) => {
+    const entry = offsets.get(el)
+    if (entry) {
+      entry.dx += dx
+      entry.dy += dy
+      entry.neutralizeSticky ||= neutralizeSticky
+    } else {
+      offsets.set(el, { dx, dy, neutralizeSticky })
+    }
+  }
+
+  for (const { el: container, left, top } of scrolledContainers) {
+    if (container.children.length > 0) {
+      for (const child of Array.from(container.children)) {
+        if (!isStyledElement(child, iframeWin)) continue
+        const childStyle = win.getComputedStyle(child)
+        if (childStyle.position === 'fixed') continue
+        if (
+          childStyle.position === 'absolute' &&
+          child instanceof iframeWin.HTMLElement &&
+          child.offsetParent &&
+          !container.contains(child.offsetParent)
+        ) {
+          continue
+        }
+        addOffset(child, -left, -top)
+      }
+    } else if (!TABLE_STRUCTURAL_TAGS.has(container.localName)) {
+      const hasDirectText = Array.from(container.childNodes).some(
+        (node) => node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0
+      )
+      if (hasDirectText) {
+        const wrapper = doc.createElement('div')
+        while (container.firstChild) wrapper.appendChild(container.firstChild)
+        container.appendChild(wrapper)
+        textWrappers.push({ container, wrapper })
+        addOffset(wrapper, -left, -top)
+      }
+    }
+  }
+
+  for (const { el, dx, dy } of stickyOffsets) {
+    addOffset(el, dx, dy, true)
+  }
+
+  const styleRestores: Array<() => void> = []
+  for (const [el, { dx, dy, neutralizeSticky }] of offsets) {
+    const prevStyle = el.getAttribute('style')
+    const existingTransform = win.getComputedStyle(el).transform
+    if (neutralizeSticky) {
+      el.style.setProperty('position', 'relative', 'important')
+      el.style.setProperty('top', 'auto', 'important')
+      el.style.setProperty('right', 'auto', 'important')
+      el.style.setProperty('bottom', 'auto', 'important')
+      el.style.setProperty('left', 'auto', 'important')
+    }
+    if (Math.abs(dx) > STICKY_OFFSET_EPSILON || Math.abs(dy) > STICKY_OFFSET_EPSILON) {
+      const translate = `translate(${dx}px, ${dy}px)`
+      const nextTransform =
+        existingTransform && existingTransform !== 'none' ? `${translate} ${existingTransform}` : translate
+      el.style.setProperty('transform', nextTransform, 'important')
+    }
+    styleRestores.push(() => {
+      if (prevStyle === null) el.removeAttribute('style')
+      else el.setAttribute('style', prevStyle)
+    })
+  }
+
+  // Step 3: LIFO restore of inline styles, temporary text wrappers, and live scroll positions (if clamped).
+  return () => {
+    for (let i = styleRestores.length - 1; i >= 0; i--) {
+      styleRestores[i]()
+    }
+    for (let i = textWrappers.length - 1; i >= 0; i--) {
+      const { container, wrapper } = textWrappers[i]
+      while (wrapper.firstChild) container.insertBefore(wrapper.firstChild, wrapper)
+      wrapper.remove()
+    }
+    for (const { el, left, top } of scrolledContainers) {
+      restoreElementScroll(el, left, top)
+    }
+  }
+}
+
 export async function captureScrollableIframe(
   iframeRef: React.RefObject<HTMLIFrameElement | null>,
   options: CaptureScrollableIframeOptions = {}
@@ -1096,8 +1311,10 @@ export async function captureScrollableIframe(
 
   const animationStyle = disableAnimations()
   let injectedFontStyle: HTMLStyleElement | null = null
+  let restoreSrcsetImages: (() => void) | undefined
   let restoreCssUrls: (() => void) | undefined
   let restoreSvgResources: (() => void) | undefined
+  let restoreInnerScrollOffsets: (() => void) | undefined
 
   const createFontStyle = (css: string): HTMLStyleElement => {
     const style = doc.createElement('style')
@@ -1113,6 +1330,7 @@ export async function captureScrollableIframe(
 
     if (restrictToLocalResources) {
       assertRestrictedCaptureIsSafe(doc, win)
+      restoreSrcsetImages = await pinLocalSrcsetImages(doc, win)
       restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
       restoreSvgResources = neutralizeNonLocalSvgResources(doc)
     }
@@ -1155,6 +1373,7 @@ export async function captureScrollableIframe(
     const color = styles.color || '#000000'
 
     const htmlToImage = await loadHtmlToImage()
+    restoreInnerScrollOffsets = applyInnerScrollOffsets(doc, win)
 
     return await htmlToImage.toCanvas(de, {
       fontEmbedCSS,
@@ -1181,8 +1400,10 @@ export async function captureScrollableIframe(
     logger.error('Error capturing iframe:', error as Error)
     return undefined
   } finally {
+    restoreInnerScrollOffsets?.()
     restoreSvgResources?.()
     restoreCssUrls?.()
+    restoreSrcsetImages?.()
     injectedFontStyle?.remove()
     // 恢复动画
     animationStyle.remove()
